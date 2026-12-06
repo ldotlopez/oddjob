@@ -122,6 +122,27 @@ def paths_argument[F: Callable[..., object]](func: F) -> F:
     )(func)
 
 
+def recursive_option[F: Callable[..., object]](func: F) -> F:
+    """-r/--recursive: walk directory arguments (see `require_recursive`)."""
+    return click.option(
+        "-r",
+        "--recursive",
+        is_flag=True,
+        default=False,
+        help="walk directories in PATH... (without it, only files are accepted)",
+    )(func)
+
+
+def require_recursive(paths: Sequence[Path], recursive: bool) -> None:
+    """Without -r/--recursive, a directory among `paths` is a usage error."""
+    if recursive:
+        return
+    directories = [path for path in paths if path.is_dir()]
+    if directories:
+        names = ", ".join(str(path) for path in directories)
+        raise click.UsageError(f"{names}: directory given, use -r/--recursive")
+
+
 def logging_options_for[F: Callable[..., object]](app_logger: str) -> Decorator[F]:
     """--log-level, -v/--verbose and -q/--quiet from foundation.clilib, set up
     through foundation.loglib for the `app_logger` logger before the command

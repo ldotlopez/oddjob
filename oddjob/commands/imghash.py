@@ -5,6 +5,7 @@ runs)."""
 from __future__ import annotations
 
 import importlib
+import json
 import shlex
 from collections.abc import Callable
 from pathlib import Path
@@ -14,7 +15,12 @@ import rich_click as click
 from foundation.cache import UserCache
 
 from filejobs.batch import run_batch
-from filejobs.cli_options import finish_batch, paths_argument
+from filejobs.cli_options import (
+    finish_batch,
+    paths_argument,
+    recursive_option,
+    require_recursive,
+)
 from filejobs.inputs import expand_inputs
 from filejobs.pipeline import JOB_ERRORS
 from filejobs.progress import BaseProgressReporter
@@ -104,8 +110,34 @@ def img_check_cmd(paths: tuple[Path, ...]) -> None:
         raise click.exceptions.Exit(1)
 
 
+def print_group_summary(groups: list[list[Path]]) -> None:
+    """Human-readable report of the duplicate groups."""
+    if not groups:
+        click.echo("No duplicates found")
+        return
+    images = sum(len(group) for group in groups)
+    click.echo(f"Found {len(groups)} groups ({images} images)")
+    for number, group in enumerate(groups, start=1):
+        click.echo(f"Group #{number}/{len(groups)} ({len(group)} images)")
+        for path in group:
+            click.echo(f"  {path}")
+
+
+def run_group_command(argv: list[str], groups: list[list[Path]]) -> None:
+    """Run `argv` once per group with the group's files appended."""
+    click.echo(f"Found {len(groups)} groups")
+    for number, group in enumerate(groups, start=1):
+        names = ", ".join(repr(str(path)) for path in group)
+        click.echo(f"Group #{number}/{len(groups)} ({names})")
+        try:
+            run_command_with_paths(argv, group)
+        except JOB_ERRORS as exc:
+            raise click.ClickException(str(exc)) from exc
+
+
 @click.command("img-duplicates")
 @hash_options
+@recursive_option
 @click.option(
     "--max-distance",
     type=click.IntRange(min=0),
@@ -119,15 +151,26 @@ def img_check_cmd(paths: tuple[Path, ...]) -> None:
     default=None,
     help="run this command once per group, with the group's files appended",
 )
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    help="print the groups as a JSON list of lists of paths (not with -x)",
+)
 @logging_options
 def img_duplicates_cmd(
     paths: tuple[Path, ...],
     hash_size: int,
     no_cache: bool,
+    recursive: bool,
     max_distance: int,
     command: str | None,
+    as_json: bool,
 ) -> None:
-    """Find groups of near-duplicate images in PATH..."""
+    """Find groups of near-duplicate images in PATH...; directories need -r."""
+    if as_json and command is not None:
+        raise click.UsageError("--json and -x cannot be combined")
+    require_recursive(paths, recursive)
     imghash = load_extra_module("imghash")
     hasher = imghash.ImageHasher(hash_size, hash_cache(no_cache))
     hashes: list[tuple[Path, str]] = []
@@ -139,16 +182,10 @@ def img_duplicates_cmd(
         expand_inputs(paths, media.is_image), collect, description="Hashing"
     )
     groups = imghash.duplicate_groups(hashes, max_distance)
-    if not groups:
-        click.echo("no duplicates found")
-    for number, group in enumerate(groups, start=1):
-        if command is None:
-            click.echo(f"group {number}")
-            for path in group:
-                click.echo(f"  {path}")
-            continue
-        try:
-            run_command_with_paths(shlex.split(command), group)
-        except JOB_ERRORS as exc:
-            raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps([[str(path) for path in group] for group in groups]))
+    elif command is None:
+        print_group_summary(groups)
+    else:
+        run_group_command(shlex.split(command), groups)
     finish_batch(report)

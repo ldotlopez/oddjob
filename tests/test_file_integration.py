@@ -4,6 +4,7 @@ Each class skips when a tool it needs is not on PATH; img-duplicates also
 needs the images extra (Pillow)."""
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -140,8 +141,8 @@ class ImgDuplicatesIntegrationTest(IntegrationCase):
         magick(
             "-size", "64x48", "gradient:red-blue", "-rotate", "180", self.tmp / "b.png"
         )
-        result = self.oddjob("img-duplicates", "--no-cache", self.tmp)
-        groups = result.output.split("group ")[1:]
+        result = self.oddjob("img-duplicates", "-r", "--no-cache", "--json", self.tmp)
+        groups = json.loads(result.output)
         self.assertEqual(len(groups), 1, result.output)
         self.assertIn(str(original), groups[0])
         self.assertIn(str(self.tmp / "a_copy.jpg"), groups[0])
@@ -290,3 +291,22 @@ class PhotoLintIntegrationTest(IntegrationCase):
         self.oddjob(*set_zone, "--in-place")
         self.assertEqual(exif_tag(image, "OffsetTimeOriginal"), "+02:00")
         self.assertEqual(self.oddjob("photo-lint", "check", self.tmp).stdout, "")
+
+    def test_json_and_summary_output(self) -> None:
+        original = self.tmp / "a.png"
+        magick("-size", "64x48", "gradient:red-blue", original)
+        magick(original, "-quality", "40", self.tmp / "a_copy.jpg")
+        as_json = self.oddjob("img-duplicates", "-r", "--no-cache", "--json", self.tmp)
+        groups = json.loads(as_json.output)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(
+            sorted(groups[0]), sorted([str(original), str(self.tmp / "a_copy.jpg")])
+        )
+        summary = self.oddjob("img-duplicates", "-r", "--no-cache", self.tmp)
+        self.assertIn("Found 1 groups (2 images)", summary.output)
+        self.assertIn("Group #1/1 (2 images)", summary.output)
+        with_command = self.oddjob(
+            "img-duplicates", "-r", "--no-cache", "-x", "echo", self.tmp
+        )
+        self.assertIn("Found 1 groups\n", with_command.output)
+        self.assertIn("Group #1/1 ('", with_command.output)
